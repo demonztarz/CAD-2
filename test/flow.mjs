@@ -83,5 +83,39 @@ export async function runFlow(page, shots) {
   parts = await page.evaluate(() => window.App.result.parts.map((p) => p.volume));
   assert.ok(Math.abs(parts[0] - ((60 * 40 - Math.PI * 64) * 25 - removed)) < 2, 'undo volume ' + parts[0]);
   await page.keyboard.press('Control+y'); await idle();
+
+  // 6. Sketch dimensions drive the model: reopen the sketch and change the 60 to 70 in place.
+  await page.locator('.titem', { hasText: 'Sketch 1' }).dblclick();
+  await page.waitForFunction(() => window.App.mode === 'sketch');
+  await page.waitForTimeout(300);
+  const labels = await page.locator('.dimlabel:not(.glyph)').allInnerTexts();
+  assert.deepEqual(labels.sort(), ['40', '60', 'Ø16'], 'typed sizes became dimensions: ' + labels);
+  await page.locator('.dimlabel', { hasText: /^60$/ }).dblclick();
+  await page.locator('.diminput').waitFor();
+  await page.keyboard.press('Control+a'); await page.keyboard.type('70'); await page.keyboard.press('Enter');
+  const right = await page.evaluate(() => Math.max(...window.App.sketcher.entities.filter((e) => e.type === 'line').map((e) => Math.max(e.a[0], e.b[0]))));
+  assert.ok(Math.abs(right - 70) < 1e-6, 'width now 70: ' + right);
+  await shot('6-sketch-dim');
+  await page.keyboard.press('Control+Enter');
+  await page.waitForFunction(() => window.App.mode === 'idle');
+  await idle();
+  parts = await page.evaluate(() => window.App.result.parts.map((p) => p.volume));
+  const st6 = await page.evaluate(() => window.App.result.status);
+  assert.ok(Object.values(st6).every((x) => x.ok), 'all features rebuild: ' + JSON.stringify(st6));
+  assert.ok(Math.abs(parts[0] - ((70 * 40 - Math.PI * 64) * 40 - (36 - Math.PI * 9) * 40)) < 3, 'wider part ' + parts[0]);
+
+  // 7. Change the extrude depth with its value label in the 3D view.
+  await page.locator('.titem', { hasText: 'Extrude 1' }).dblclick();
+  await page.waitForFunction(() => window.App.mode === 'dialog');
+  await page.locator('.dimlabel.manip').first().click();
+  await page.locator('.diminput').waitFor();
+  await page.keyboard.press('Control+a'); await page.keyboard.type('15'); await page.keyboard.press('Enter');
+  await page.waitForTimeout(200);
+  await shot('7-extrude-handle');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.App.mode === 'idle');
+  await idle();
+  parts = await page.evaluate(() => window.App.result.parts.map((p) => p.volume));
+  assert.ok(Math.abs(parts[0] - ((70 * 40 - Math.PI * 64) * 15 - (36 - Math.PI * 9) * 15)) < 3, 'depth from the 3D label ' + parts[0]);
   return { features: await page.evaluate(() => window.App.doc.features.map((f) => f.type)) };
 }

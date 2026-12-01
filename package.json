@@ -1,7 +1,7 @@
 {
   "name": "partwright",
   "productName": "Partwright",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Partwright: a parametric 3D part modeller with sketches, features and STEP/STL exchange.",
   "main": "main.js",
   "author": "Partwright",
@@ -19,7 +19,7 @@
   "scripts": {
     "build": "node build.mjs",
     "start": "node build.mjs && electron .",
-    "test": "node test/kernel.test.mjs",
+    "test": "node test/kernel.test.mjs && node test/constraints.test.mjs",
     "test:e2e": "node build.mjs && node test/e2e.mjs",
     "dist": "node build.mjs && electron-builder"
   },

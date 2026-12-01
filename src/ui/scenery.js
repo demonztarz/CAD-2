@@ -4,7 +4,7 @@ import { findRegions, sample, toWorld, planeY } from '../kernel/sketch2d.js';
 
 export const COLORS = {
   sketch: 0x2462d9, construction: 0xe8860c, selected: 0xff7a00, hover: 0x5aa0ff, region: 0x7fb0ff, regionSel: 0xffb066,
-  plane: 0x7f9cc0, planeSel: 0xff9a3c, point: 0x1d3f8a,
+  plane: 0x7f9cc0, planeSel: 0xff9a3c, point: 0x1d3f8a, defined: 0x15191e,
 };
 
 const v = (a) => new THREE.Vector3(a[0], a[1], a[2]);
@@ -35,7 +35,7 @@ export function sketchObject(sketch, plane, state = {}) {
   });
   for (const e of ents) {
     const sel = state.selected && state.selected.has(e.id), hov = state.hover === e.id;
-    const color = sel ? COLORS.selected : hov ? COLORS.hover : e.construction ? COLORS.construction : COLORS.sketch;
+    const color = sel ? COLORS.selected : hov ? COLORS.hover : e.construction ? COLORS.construction : state.defined && state.defined.has(e.id) ? COLORS.defined : COLORS.sketch;
     if (e.type === 'point') {
       const pt = new THREE.Points(new THREE.BufferGeometry().setFromPoints([v(toWorld(plane, e.p))]), new THREE.PointsMaterial({ color, size: 7, sizeAttenuation: false, depthTest: false }));
       pt.renderOrder = 20; pt.userData = { kind: 'entity', id: e.id };

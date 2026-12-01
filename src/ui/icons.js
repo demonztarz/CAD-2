@@ -33,6 +33,7 @@ const I = {
   arc: s('M4 18 A9 9 0 0 1 20 18', B, 1.8) + `<circle cx="4" cy="18" r="1.8" fill="${O}"/><circle cx="20" cy="18" r="1.8" fill="${O}"/><circle cx="12" cy="10.2" r="1.6" fill="${O}"/>`,
   point: `<circle cx="12" cy="12" r="2.6" fill="${O}"/>` + s('M5 12 H8 M16 12 H19 M12 5 V8 M12 16 V19', D, 1.2),
   construction: s('M4 19 L20 5', O, 1.8).replace('stroke-linecap="round"', 'stroke-dasharray="3 3"'),
+  dimension: s('M4 17 L20 7', B, 1.6) + s('M4 17 L7.8 13.2 M4 17 L9 16 M20 7 L16.2 10.8 M20 7 L15 8', D, 1.3) + s('M4 21 V14 M20 11 V3', D, 1) ,
   select: s('M6 3 L6 18 L10 14 L13 21 L15.5 20 L12.5 13 L18 13 Z', D, 1.4),
   trash: s('M5 7 H19 M9 7 V4 H15 V7 M7 7 L8 20 H16 L17 7', R),
   check: s('M4 12 L10 18 L20 6', G, 2.4),

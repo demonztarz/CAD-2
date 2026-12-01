@@ -22,6 +22,17 @@ Pushing a tag such as `v0.1.0` also publishes these files on the **Releases** pa
   - Snapping to end points, midpoints, centres and the origin, with horizontal and vertical inference.
   - Type exact sizes while drawing: `40` for a length or radius, `60,40` for a rectangle.
   - Closed regions, including holes and nested shapes, are detected and shaded automatically.
+- **Dimensions that drive the sketch**:
+  - Pick a line, a circle, or two points or lines with the Dimension tool (D), place the dimension, and type the value. The geometry moves to match.
+  - Sizes typed while drawing become dimensions automatically.
+  - Double-click any dimension in the view to change it.
+  - Horizontal and vertical lines keep that as a constraint (the small H / V badges).
+  - Fully defined geometry turns black; geometry that can still move stays blue.
+  - A dimension that would over-define the sketch becomes a reference dimension in brackets.
+- **Handles in the 3D view** while a feature is open:
+  - Drag the arrow to set an extrude depth, plane offset, shell thickness or pattern spacing.
+  - Click the value next to it to type an exact number (arithmetic such as `25/2` works).
+  - Fillet, chamfer, revolve and pattern values are editable in the view as well.
 - **Features** recorded in a feature list:
   - Extrude: blind or symmetric, new / add / remove / intersect.
   - Revolve around a sketch axis or line.
@@ -52,7 +63,8 @@ Pushing a tag such as `v0.1.0` also publishes these files on the **Releases** pa
 | Rotate / pan / zoom | Right drag / middle drag or Ctrl + right drag / wheel |
 | Select, add to selection | Click, Shift + click |
 | Sketch, Extrude, Revolve, Fillet, Chamfer, Shell, Plane | Shift + S, E, W, F, C, L, P |
-| Sketch tools | L line, R rectangle, Shift+R centre rectangle, C circle, A arc, P point, Q construction |
+| Sketch tools | L line, R rectangle, Shift+R centre rectangle, C circle, A arc, P point, D dimension, Q construction |
+| Change a dimension | Double-click it in the view, type, Enter |
 | Finish sketch | Ctrl + Enter |
 | Accept / cancel a feature | Enter / Esc |
 | Views | Shift + 1…7 (front, back, left, right, top, bottom, isometric), F fit, N normal to |
@@ -67,13 +79,13 @@ Requires Node.js 22.
 ```bash
 npm ci
 npm start            # bundle and run the desktop app
-npm test             # modelling kernel tests (real OpenCASCADE)
-npm run test:e2e     # drives the real app: sketch, extrude, fillet, edit, export
+npm test             # modelling kernel tests (real OpenCASCADE) and sketch solver tests
+npm run test:e2e     # drives the real app: sketch, extrude, fillet, edit, dimensions, export
 npm run dist         # build installers for the current OS into dist/
 ```
 
 Source layout:
-- `src/kernel/`: sketch region detection, feature evaluation and tessellation. It runs in a Web Worker.
+- `src/kernel/`: sketch region detection, the sketch constraint solver, feature evaluation and tessellation. Feature evaluation runs in a Web Worker.
 - `src/ui/`: the viewport, sketcher, feature dialogs and feature tree.
 - `main.js` and `preload.js`: the Electron desktop shell.
 

@@ -406,8 +406,10 @@ export class Viewer {
     requestAnimationFrame(() => this.loop());
     if (!this.dirty) return;
     this.dirty = false;
+    this.emit('beforeframe');
     this.renderer.render(this.scene, this.camera);
     this.renderCube();
+    this.emit('frame');
   }
   render() { this.dirty = true; }
   snapshot() { this.renderer.render(this.scene, this.camera); return this.renderer.domElement.toDataURL('image/png'); }

@@ -3,7 +3,9 @@ import { Viewer, THREE } from './viewer.js';
 import { Sketcher, newId, clearGroup } from './sketcher.js';
 import { sketchObject, planeObject, originObject, updateDashes } from './scenery.js';
 import { icon } from './icons.js';
-import { STD_PLANES, planeOnFace, findRegions, planeY } from '../kernel/sketch2d.js';
+import { evalExpr, fmtNum } from './dims.js';
+import { Manipulators } from './manip.js';
+import { STD_PLANES, planeOnFace, findRegions, planeY, toWorld } from '../kernel/sketch2d.js';
 import { resolvePlane } from '../kernel/model.js';
 
 const $ = (id) => document.getElementById(id);
@@ -69,9 +71,11 @@ try { viewer = new Viewer($('viewport'), $('cube')); } catch (err) {
 }
 App.viewer = viewer;
 const sketcher = new Sketcher(viewer, {
-  sketchStatus: () => sketchStatus(), sketchChanged: () => sketchPanel(), sketchSelection: () => sketchPanel(), toast: (m) => toast(m),
+  host: $('viewport'), sketchStatus: () => sketchStatus(), sketchChanged: () => sketchPanel(), sketchSelection: () => sketchPanel(), toast: (m) => toast(m),
 });
 App.sketcher = sketcher;
+const manips = new Manipulators(viewer, $('viewport'));
+App.manips = manips;
 const origin = originObject(100);
 viewer.scene.add(origin);
 
@@ -96,8 +100,16 @@ function drawReferences() {
     const key = selKey({ kind: 'plane', ref: { kind: 'std', name } });
     viewer.groups.planes.add(planeObject(name, STD_PLANES[name], size, { selected: selKeys.has(key), hover: hk === key }));
   }
+  // the plane being created or edited, where it will be
+  const draft = App.mode === 'dialog' && D && D.f.type === 'plane' ? D.f : null;
+  if (draft) {
+    try {
+      const doc = { ...App.doc, features: [...App.doc.features.slice(0, D.index), draft] };
+      viewer.groups.planes.add(planeObject(draft.name, resolvePlane(doc, { kind: 'feature', id: draft.id }), size * 0.8, { hover: true }));
+    } catch (_) { /* no reference picked yet */ }
+  }
   for (const f of App.doc.features) {
-    if (f.suppressed || f.hidden) continue;
+    if (f.suppressed || f.hidden || (draft && f.id === draft.id)) continue;
     if (f.type === 'plane') {
       const key = selKey({ kind: 'plane', ref: { kind: 'feature', id: f.id } });
       const g = planeObject(f.name, resolvePlane(App.doc, { kind: 'feature', id: f.id }), size * 0.8, { selected: selKeys.has(key), hover: hk === key });
@@ -456,7 +468,7 @@ function buildSketchBar() {
   const bar = $('sketchbar');
   bar.innerHTML = '';
   bar.append(h('span', { cls: 'title' }, sketcher.feature.name));
-  const tools = [['select', 'select', 'Select / move points (Esc)'], ['line', 'line', 'Line (L)'], ['rect', 'rect', 'Corner rectangle (R)'], ['crect', 'crect', 'Center rectangle (Shift+R)'], ['circle', 'circle', 'Circle (C)'], ['arc', 'arc', '3-point arc (A)'], ['point', 'point', 'Point (P)']];
+  const tools = [['select', 'select', 'Select / move points (Esc)'], ['line', 'line', 'Line (L)'], ['rect', 'rect', 'Corner rectangle (R)'], ['crect', 'crect', 'Center rectangle (Shift+R)'], ['circle', 'circle', 'Circle (C)'], ['arc', 'arc', '3-point arc (A)'], ['point', 'point', 'Point (P)'], ['dimension', 'dimension', 'Dimension (D): click a line, circle or two items, then place it']];
   for (const [t, ic, tip] of tools) bar.append(h('button', { cls: 'iconbtn' + (sketcher.tool === t ? ' on' : ''), title: tip, html: icon(ic, 20), onclick: () => { sketcher.setTool(t); buildSketchBar(); } }));
   bar.append(h('span', { cls: 'sep' }));
   bar.append(h('button', { cls: 'iconbtn' + (sketcher.construction ? ' on' : ''), title: 'Construction (Q): toggles the selected entities, or the next ones you draw', html: icon('construction', 20), onclick: () => { sketcher.toggleConstruction(); buildSketchBar(); } }));
@@ -468,7 +480,7 @@ function buildSketchBar() {
 }
 function sketchStatus() {
   if (App.mode !== 'sketch') return;
-  const tips = { select: 'Click an entity to select it; click an end point to move it. Shift-click adds to the selection.', line: 'Click points to draw connected lines. Type a length and press Enter. Esc ends the chain.', rect: 'Click two corners, or type width,height.', crect: 'Click the centre then a corner, or type width,height.', circle: 'Click the centre then a point on the circle, or type the radius.', arc: 'Click the start, the end, then a point on the arc.', point: 'Click to place points.' };
+  const tips = { select: 'Click an entity to select it; click an end point to move it. Shift-click adds to the selection.', line: 'Click points to draw connected lines. Type a length and press Enter. Esc ends the chain.', rect: 'Click two corners, or type width,height.', crect: 'Click the centre then a corner, or type width,height.', circle: 'Click the centre then a point on the circle, or type the radius.', arc: 'Click the start, the end, then a point on the arc.', point: 'Click to place points.', dimension: 'Click a line, circle or arc, or two points / lines, then click to place the dimension and type its value. Double-click any dimension to change it.' };
   const info = sketcher.liveInfo();
   status(`${tips[sketcher.tool] || ''}${sketcher.construction ? '   [construction]' : ''}${info ? '   |   ' + info : ''}`);
   buildSketchBar();
@@ -483,11 +495,21 @@ function sketchPanel() {
   const body = h('div', { cls: 'dbody' },
     h('div', { cls: 'field' }, h('label', {}, 'Sketch name'), nameInput(f)),
     h('div', {}, `${sketcher.entities.length} entities, ${regions.length} closed region${regions.length === 1 ? '' : 's'}`),
+    sketchDefinition(),
     openEnds ? h('div', { cls: 'dmsg' }, `${openEnds} open end${openEnds === 1 ? '' : 's'}: only closed shapes can be extruded.`) : regions.length ? h('div', { cls: 'dmsg ok' }, 'Closed regions are shaded and ready to extrude.') : null,
     entityEditor());
   d.append(h('div', { cls: 'dhead' }, h('span', { html: icon('sketch', 18) }), h('span', { cls: 'dname' }, 'Sketch'),
     h('button', { cls: 'iconbtn', title: 'Finish', html: icon('check', 20), onclick: () => finishSketch(true) }),
     h('button', { cls: 'iconbtn', title: 'Cancel', html: icon('close', 18), onclick: () => finishSketch(false) })), body);
+}
+function sketchDefinition() {
+  const geo = sketcher.entities.filter((e) => !e.construction);
+  const dims = sketcher.constraints.filter((c) => !['horizontal', 'vertical'].includes(c.type)).length;
+  if (!geo.length) return null;
+  const free = geo.filter((e) => !sketcher.defined.has(e.id)).length;
+  return h('div', { style: 'font-size:12px;color:#6b7885;line-height:1.5' },
+    `${dims} dimension${dims === 1 ? '' : 's'}. `,
+    free ? h('span', {}, h('b', { style: 'color:#2462d9' }, `${free} under-defined`), ' (blue). Add dimensions with D; black means fully defined.') : h('b', { style: 'color:#15191e' }, 'Fully defined.'));
 }
 function nameInput(f) {
   const i = h('input', { type: 'text', value: f.name });
@@ -504,7 +526,13 @@ function entityEditor() {
   const num = (label, get, set) => {
     const inp = h('input', { value: fmt(get(), 4) });
     inp.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') inp.blur(); });
-    inp.addEventListener('change', () => { const v = evalNum(inp.value); if (v == null) { inp.value = fmt(get(), 4); return; } set(v); sketcher.record(); sketcher.redraw(); sketchPanel(); });
+    inp.addEventListener('change', () => {
+      const v = evalNum(inp.value); if (v == null) { inp.value = fmt(get(), 4); return; }
+      const before = sketcher.snapshot();
+      set(v);
+      if (!sketcher.resolveAll()) { sketcher.restore(before); toast('That change conflicts with the sketch dimensions. Change the dimension instead.', 'err'); }
+      sketcher.record(); sketcher.redraw(); sketchPanel();
+    });
     rows.push(h('div', { cls: 'row' }, h('span', {}, label), inp));
   };
   if (e.type === 'line') {
@@ -525,14 +553,14 @@ function entityEditor() {
 function finishSketch(keep) {
   if (App.mode !== 'sketch') return;
   const f = sketcher.feature;
-  const ents = sketcher.entities;
+  const ents = sketcher.entities, cons = sketcher.constraints;
   sketcher.stop();
   App.mode = 'idle';
   $('sketchbar').classList.add('hidden'); $('dialog').classList.add('hidden'); hideDyn(); status('');
   if (keep) {
     commit(() => {
-      if (App.sketchIsNew) App.doc.features.push({ ...f, entities: ents });
-      else { const ex = App.doc.features.find((x) => x.id === f.id); if (ex) { ex.entities = ents; ex.name = f.name; } }
+      if (App.sketchIsNew) App.doc.features.push({ ...f, entities: ents, constraints: cons });
+      else { const ex = App.doc.features.find((x) => x.id === f.id); if (ex) { ex.entities = ents; ex.constraints = cons; ex.name = f.name; } }
     });
     App.treeSel = f.id;
   } else drawReferences();
@@ -736,6 +764,80 @@ function renderDialog() {
     h('button', { cls: 'iconbtn', title: 'Accept (Enter)', html: icon('check', 20), onclick: () => closeDialog(true) }),
     h('button', { cls: 'iconbtn', title: 'Cancel (Esc)', html: icon('close', 18), onclick: () => closeDialog(false) })), body);
   refreshDialogHighlights();
+  updateManips();
+}
+
+// ---------------------------------------------------------------- in-view handles for the open feature
+// Arrows to drag and value labels to edit, placed on the geometry the feature works on.
+function updateManips() {
+  if (!D) { manips.clear(); return; }
+  const { f } = D, type = f.type, list = [];
+  const mm = (v) => `${fmtNum(v)} mm`;
+  // live change from a handle: update the dialog and the preview, without rebuilding while dragging
+  let raf = 0;
+  const live = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; if (D && D.f === f) changed(); }); };
+  const commitNum = (key, check) => (v) => { const err = check && check(v); if (err) { toast(err, 'err'); updateManips(); return; } f[key] = v; changed(); };
+  const positive = (what) => (v) => (v > 0 ? null : `${what} must be greater than zero.`);
+  if (type === 'extrude' || type === 'revolve') {
+    const sk = App.doc.features.find((x) => x.id === f.sketch);
+    if (!sk) return manips.clear();
+    let pl; try { pl = resolvePlane(App.doc, sk.plane); } catch (_) { return manips.clear(); }
+    const regs = findRegions(sk.entities).regions;
+    const pick = f.regions === 'all' ? regs : (f.regions || []).map((i) => regs[i]).filter(Boolean);
+    if (!pick.length) return manips.clear();
+    const c2 = [pick.reduce((a, r) => a + r.centroid[0], 0) / pick.length, pick.reduce((a, r) => a + r.centroid[1], 0) / pick.length];
+    const base = toWorld(pl, c2);
+    if (type === 'extrude') {
+      const n = pl.normal.map((v) => (f.flip ? -v : v));
+      const sym = f.mode === 'symmetric';
+      const startFlip = !!f.flip;
+      list.push({
+        id: 'depth', origin: base, dir: n, length: sym ? f.depth / 2 : f.depth, text: mm(f.depth), value: f.depth,
+        title: 'Drag the arrow to set the depth (drag through the sketch to flip), or double-click to type it',
+        onDrag: (t) => {
+          if (sym) f.depth = Math.max(1e-3, Math.abs(t) * 2);
+          else { if (t < 0) f.flip = !startFlip; else f.flip = startFlip; f.depth = Math.max(1e-3, Math.abs(t)); }
+          f.depth = snapValue(f.depth);
+          live();
+        },
+        onCommit: commitNum('depth', positive('Depth')),
+      });
+    } else {
+      list.push({ id: 'angle', origin: base, text: `${fmtNum(f.angle, 2)}°`, value: f.angle, onCommit: commitNum('angle', (v) => (v > 0 && v <= 360 ? null : 'The angle must be between 0 and 360 degrees.')) });
+    }
+  } else if (type === 'fillet' || type === 'chamfer') {
+    const it = (f.edges || []).map((r) => matchItem('edge', r)).find((x) => x && !x.missing);
+    if (it) list.push({ id: 'size', origin: it.info.mid, text: `${type === 'fillet' ? 'R ' : ''}${mm(f.size)}`, value: f.size, onCommit: commitNum('size', positive(type === 'fillet' ? 'The radius' : 'The distance')) });
+  } else if (type === 'shell') {
+    const it = (f.faces || []).map((r) => matchItem('face', r)).find((x) => x && !x.missing);
+    if (it) {
+      const n = it.info.normal.map((v) => -v);
+      list.push({ id: 'thick', origin: it.info.center, dir: n, length: f.thickness, text: mm(f.thickness), value: f.thickness,
+        onDrag: (t) => { f.thickness = snapValue(Math.max(1e-3, Math.abs(t))); live(); }, onCommit: commitNum('thickness', positive('The wall thickness')) });
+    }
+  } else if (type === 'plane') {
+    drawReferences();
+    let pl = null; try { pl = f.base && resolvePlane(App.doc, f.base); } catch (_) { pl = null; }
+    if (pl) list.push({ id: 'offset', origin: pl.origin, dir: pl.normal, length: f.offset, text: mm(f.offset), value: f.offset,
+      onDrag: (t) => { f.offset = snapValue(t); live(); }, onCommit: commitNum('offset') });
+  } else if (type === 'pattern') {
+    const centres = (f.parts || []).map((id) => viewer.parts.get(id)).filter(Boolean).map((p) => { p.mesh.geometry.computeBoundingSphere(); return p.mesh.geometry.boundingSphere.center; });
+    if (centres.length) {
+      const c = centres.reduce((a, v) => a.add(v), new THREE.Vector3()).multiplyScalar(1 / centres.length).toArray();
+      const axis = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[f.axis] || [1, 0, 0];
+      const countOk = (v) => (Number.isInteger(v) && v >= 2 && v <= 200 ? null : 'The count must be a whole number from 2 to 200.');
+      if (f.kind !== 'circular') list.push({ id: 'spacing', origin: c, dir: axis, length: f.spacing, text: mm(f.spacing), value: f.spacing, onDrag: (t) => { f.spacing = snapValue(t) || 1e-3; live(); }, onCommit: commitNum('spacing') });
+      else list.push({ id: 'angle', origin: c, labelAt: c, text: `${fmtNum(f.angle, 2)}°`, value: f.angle, onCommit: commitNum('angle', (v) => (v > 0 && v <= 360 ? null : 'The angle must be between 0 and 360 degrees.')) });
+      list.push({ id: 'count', origin: c, labelAt: c.map((v, i) => v - axis[i] * 0), text: `${f.count} ×`, value: f.count, title: 'Double-click to change the number of instances', onCommit: commitNum('count', countOk) });
+    }
+  }
+  manips.set(list);
+}
+// round dragged values to a step that suits the zoom level, like a ruler
+function snapValue(v) {
+  const px = viewer.pixelSize() * 4;
+  const step = [0.01, 0.05, 0.1, 0.5, 1, 5, 10, 50, 100].find((s) => s >= px) || 100;
+  return Math.round(v / step) * step;
 }
 const kindText = (k) => k.map((x) => ({ region: 'sketch regions', edge: 'edges', face: 'faces', part: 'parts', plane: 'a plane', planarFace: 'a flat face' }[x])).join(' or ');
 function itemLabel(it) {
@@ -769,7 +871,7 @@ function refreshDialogHighlights() {
   drawReferences(); applyHighlights();
 }
 function changed(rerender = true) {
-  if (rerender) renderDialog(); else refreshDialogHighlights();
+  if (rerender) renderDialog(); else { refreshDialogHighlights(); updateManips(); }
   if (D.def.preview) schedulePreview();
 }
 let previewTimer = 0, previewSeq = 0;
@@ -793,6 +895,7 @@ async function previewDoc(baseOnly) {
   D.previewParts = r.parts;
   refreshScene(r.parts);
   refreshDialogHighlights();
+  updateManips();
 }
 function closeDialog(accept) {
   if (!D) return;
@@ -802,6 +905,8 @@ function closeDialog(accept) {
     if (bad) { toast(`Select ${kindText(bad.kinds)} first.`, 'err'); return; }
   }
   D = null; App.mode = 'idle';
+  manips.clear();
+  drawReferences();
   $('dialog').classList.add('hidden');
   App.selection = [];
   if (accept) {
@@ -1068,28 +1173,12 @@ async function prompt1(title, value) {
   const ok = await modal(title, inp, [{ label: 'OK', primary: true, value: true }, { label: 'Cancel', value: false }]);
   return ok ? inp.value.trim() : null;
 }
-// numbers may be simple arithmetic: 20*2, 100/3+5
-function evalNum(s) {
-  const t = String(s).trim();
-  if (!/^[\d\s+\-*/().]+$/.test(t)) return null;
-  const tok = t.match(/\d*\.?\d+(?:e[+-]?\d+)?|[+\-*/()]/gi) || [];
-  let i = 0;
-  const atom = () => {
-    const k = tok[i++];
-    if (k === '-') return -atom();
-    if (k === '+') return atom();
-    if (k === '(') { const v = sum(); if (tok[i++] !== ')') throw 0; return v; }
-    const v = parseFloat(k); if (!Number.isFinite(v)) throw 0; return v;
-  };
-  const prod = () => { let v = atom(); while (tok[i] === '*' || tok[i] === '/') v = tok[i++] === '*' ? v * atom() : v / atom(); return v; };
-  const sum = () => { let v = prod(); while (tok[i] === '+' || tok[i] === '-') v = tok[i++] === '+' ? v + prod() : v - prod(); return v; };
-  try { const v = sum(); return i === tok.length && Number.isFinite(v) ? v : null; } catch (_) { return null; }
-}
+const evalNum = evalExpr;
 function showHelp() {
   const rows = [
     ['h', 'Mouse'], ['Right drag', 'Rotate the view'], ['Middle drag  /  Ctrl + right drag', 'Pan'], ['Wheel', 'Zoom at the cursor'], ['Click', 'Select a face, edge, sketch region or plane'], ['Shift / Ctrl + click', 'Add to the selection'], ['Right click', 'Context menu'],
-    ['h', 'Modelling'], ['Shift+S', 'Sketch on the selected plane or flat face'], ['Shift+E', 'Extrude'], ['Shift+W', 'Revolve'], ['Shift+F', 'Fillet'], ['Shift+C', 'Chamfer'], ['Shift+L', 'Shell'], ['Shift+P', 'Plane'], ['Double-click a feature', 'Edit it'], ['Delete', 'Delete the selected feature'],
-    ['h', 'Sketching'], ['L / R / Shift+R / C / A / P', 'Line, rectangle, centre rectangle, circle, arc, point'], ['Type a number', 'Exact length or radius (Enter to apply); 40,20 for a rectangle'], ['Q', 'Construction geometry'], ['Esc', 'End the current shape, then select tool'], ['Ctrl+Enter', 'Finish the sketch'],
+    ['h', 'Modelling'], ['Shift+S', 'Sketch on the selected plane or flat face'], ['Shift+E', 'Extrude'], ['Shift+W', 'Revolve'], ['Shift+F', 'Fillet'], ['Shift+C', 'Chamfer'], ['Shift+L', 'Shell'], ['Shift+P', 'Plane'], ['Double-click a feature', 'Edit it'], ['Drag an arrow in the view', 'Change depth, offset or thickness while editing a feature'], ['Click a value in the view', 'Type an exact value'], ['Delete', 'Delete the selected feature'],
+    ['h', 'Sketching'], ['L / R / Shift+R / C / A / P', 'Line, rectangle, centre rectangle, circle, arc, point'], ['Type a number', 'Exact length or radius (Enter to apply); 40,20 for a rectangle. Typed sizes become dimensions'], ['D', 'Dimension: click a line, circle, or two points / lines, then place it and type the value'], ['Double-click a dimension', 'Change it; the sketch follows. Black geometry is fully defined, blue can still move'], ['Select a dimension + Delete', 'Remove it (also the H / V constraint badges)'], ['Q', 'Construction geometry'], ['Esc', 'End the current shape, then select tool'], ['Ctrl+Enter', 'Finish the sketch'],
     ['h', 'View'], ['F', 'Zoom to fit'], ['N', 'View normal to the selected face or plane'], ['Shift+1 ... Shift+7', 'Front, Back, Left, Right, Top, Bottom, Isometric'],
     ['h', 'Files'], ['Ctrl+N / Ctrl+O / Ctrl+S', 'New, open, save (.pwd)'], ['Ctrl+Z / Ctrl+Y', 'Undo / redo'],
   ];
@@ -1112,8 +1201,8 @@ document.addEventListener('keydown', (e) => {
     if (k === 'Enter') { e.preventDefault(); sketcher.reset(); sketcher.redraw(); return; }
     if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); sketcher.deleteSelected(); return; }
     if (!ctrl && !e.altKey) {
-      if (/^[0-9.\-]$/.test(k) && sketcher.tool !== 'select') { e.preventDefault(); showDyn(k); return; }
-      const map = { l: 'line', r: e.shiftKey ? 'crect' : 'rect', c: 'circle', a: 'arc', p: 'point', s: 'select' };
+      if (/^[0-9.\-]$/.test(k) && sketcher.tool !== 'select' && sketcher.tool !== 'dimension') { e.preventDefault(); showDyn(k); return; }
+      const map = { l: 'line', r: e.shiftKey ? 'crect' : 'rect', c: 'circle', a: 'arc', p: 'point', s: 'select', d: 'dimension' };
       if (map[k.toLowerCase()]) { e.preventDefault(); sketcher.setTool(map[k.toLowerCase()]); buildSketchBar(); return; }
       if (k.toLowerCase() === 'q') { e.preventDefault(); sketcher.toggleConstruction(); buildSketchBar(); sketchStatus(); return; }
     }
